@@ -17,7 +17,7 @@ class User extends Authenticatable
      *
      * @var array<int, string>
      */
-   protected $fillable = [
+protected $fillable = [
     'first_name',
     'last_name',
     'username',
@@ -25,7 +25,9 @@ class User extends Authenticatable
     'password',
     'dob',
     'gender',
+    'profile_image', // ✅ Add this line
 ];
+
 
 
     /**
@@ -50,5 +52,18 @@ class User extends Authenticatable
 {
     return $this->hasMany(Post::class);
 }
+    public function following()
+    {
+        return $this->belongsToMany(User::class, 'follows', 'follower_id', 'followed_id')->withTimestamps();
+    }
+
+    public function followers()
+    {
+        return $this->belongsToMany(User::class, 'follows', 'followed_id', 'follower_id')->withTimestamps();
+    }
+
+
+
+
 
 }

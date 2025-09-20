@@ -5,59 +5,162 @@ namespace App\Http\Controllers;
 use App\Models\Post;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use App\Models\PostUserLike;
+use Illuminate\Support\Facades\Auth;
 
 class PostController extends Controller
 {
 
-   public function index(): JsonResponse
+  public function index()
 {
-    $posts = Post::with('user') // if you want to show author name
-                 ->orderBy('created_at', 'desc')
-                 ->get();
+    $posts = Post::with('user')
+        ->withCount('likes')  // <-- adds likes_count to each post
+        ->get();
+
+    $posts->transform(function ($post) {
+        $post->image_url = $post->image 
+            ? asset('storage/' . $post->image)
+            : null;
+
+        if (is_string($post->tags)) {
+            $post->tags = array_map('trim', explode(',', $post->tags));
+        }
+
+        return $post;
+    });
 
     return response()->json($posts);
 }
 
-    public function store(Request $request)
+ public function store(Request $request)
     {
         $request->validate([
-            'title' => 'required|string|max:255',
+            'title'   => 'required|string|max:255',
             'content' => 'required|string',
-            'tags' => 'nullable|string',
+            'tags'    => 'nullable|string',
+            'image'   => 'nullable|image|mimes:jpg,jpeg,png,gif|max:2048',
         ]);
 
-        $post = $request->user()->posts()->create([
-            'title' => $request->title,
+        $imagePath = null;
+        if ($request->hasFile('image')) {
+            $imagePath = $request->file('image')->store('posts', 'public');
+        }
+
+        $post = new Post([
+            'title'   => $request->title,
             'content' => $request->content,
-            'tags' => $request->tags,
+            'tags'    => $request->tags,
+            'image'   => $imagePath,
+            'status'  => 'pending'  // or default
+        ]);
+        // Make sure user is authenticated
+        $post->user_id = auth()->id();
+        $post->save();
+
+        // load user relation
+        $post->load('user');
+        $post->image_url = $post->image 
+            ? asset('storage/' . $post->image)
+            : null;
+
+        return response()->json([
+            'message' => 'Post created successfully',
+            'post'    => $post
+        ], 201);
+    }
+
+public function myPosts(Request $request)
+{
+    $posts = $request->user()->posts()->latest()->get();
+
+    $posts->transform(function ($post) {
+        if ($post->image) {
+            $post->image_url = asset('storage/' . $post->image);
+        } else {
+            $post->image_url = null;
+        }
+
+        // Normalize tags
+        if (is_string($post->tags)) {
+            $post->tags = array_map('trim', explode(',', $post->tags));
+        }
+
+        return $post;
+    });
+
+    return response()->json($posts);
+}
+
+     public function updateStatus(Request $request, $id)
+    {
+        $request->validate([
+            'status' => 'required|in:pending,approved,rejected',
         ]);
 
-        return response()->json($post, 201);
+        $post = Post::findOrFail($id);
+        $post->status = $request->status;
+        $post->save();
+
+        // load user relation so updated post also has author name
+        $post->load('user');
+        $post->image_url = $post->image 
+            ? asset('storage/' . $post->image)
+            : null;
+
+        return response()->json($post);
     }
 
-    public function myPosts(Request $request)
-    {
-        $posts = $request->user()->posts()->latest()->get();
-        return response()->json($posts);
-    }
-
-
-public function updateStatus($id, Request $request): JsonResponse
+public function toggleLike($id)
 {
-    $post = Post::find($id);
-    if (!$post) {
-        return response()->json(['error' => 'Post not found'], 404);
+    $user = Auth::user();
+
+    if (!$user) {
+        return response()->json(['error' => 'Unauthorized'], 401);
     }
 
-    $validated = $request->validate([
-        'status' => 'required|in:pending,approved,rejected',
-    ]);
+    $existingLike = PostUserLike::where('user_id', $user->id)
+        ->where('post_id', $id)
+        ->first();
 
-    $post->status = $validated['status'];
-    $post->save();
-
-    return response()->json($post);
+    if ($existingLike) {
+        // Unlike (remove like)
+        $existingLike->delete();
+        $likesCount = PostUserLike::where('post_id', $id)->count();
+        return response()->json([
+            'liked' => false,
+            'likes' => $likesCount,
+            'message' => 'Post unliked successfully.'
+        ]);
+    } else {
+        // Like (add new record)
+        PostUserLike::create([
+            'user_id' => $user->id,
+            'post_id' => $id,
+        ]);
+        $likesCount = PostUserLike::where('post_id', $id)->count();
+        return response()->json([
+            'liked' => true,
+            'likes' => $likesCount,
+            'message' => 'Post liked successfully.'
+        ]);
+    }
 }
+
+public function likedPosts()
+{
+    $user = Auth::user();
+
+    if (!$user) {
+        return response()->json(['error' => 'Unauthorized'], 401);
+    }
+
+    $likedPostIds = PostUserLike::where('user_id', $user->id)->pluck('post_id');
+
+    return response()->json([
+        'liked_post_ids' => $likedPostIds
+    ]);
+}
+
 
 
 

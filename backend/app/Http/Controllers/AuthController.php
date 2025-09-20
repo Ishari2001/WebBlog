@@ -40,7 +40,14 @@ public function update(Request $request)
         'email' => 'email|max:255|unique:users,email,' . $user->id,
         'dob' => 'date',
         'gender' => 'string',
+        'profile_image' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
     ]);
+
+    // ✅ Handle new profile image upload
+    if ($request->hasFile('profile_image')) {
+        $path = $request->file('profile_image')->store('profile_images', 'public');
+        $data['profile_image'] = $path;
+    }
 
     $user->update($data);
 
@@ -93,6 +100,37 @@ public function update(Request $request)
 
         return response()->json(['token' => $token]);
     }
+
+ public function uploadProfileImage(Request $request)
+{
+    \Log::info('Auth user:', ['id' => auth()->id(), 'user' => auth()->user()]);
+
+    if (!$request->user()) {
+        return response()->json(['error' => 'Unauthorized'], 401);
+    }
+
+
+    $request->validate([
+        'profile_image' => 'required|image|mimes:jpeg,png,jpg,gif|max:2048',
+    ]);
+
+   if ($request->hasFile('profile_image')) {
+    $user = $request->user(); // ✅ FIX: define $user here
+
+    $path = $request->file('profile_image')->store('profile_images', 'public');
+
+    $user->profile_image = $path;
+    $user->save();
+
+    return response()->json([
+        'message' => 'Profile image updated successfully',
+        'profile_image' => asset('storage/' . $path),
+    ]);
+}
+
+
+    return response()->json(['error' => 'No image uploaded'], 400);
+}
 
 
 

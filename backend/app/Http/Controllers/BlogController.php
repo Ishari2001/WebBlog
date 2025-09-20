@@ -8,27 +8,45 @@ use Illuminate\Http\Request;
 class BlogController extends Controller
 {
     /**
-     * Return all approved blogs.
+     * Return all approved blog posts.
      *
      * @return \Illuminate\Http\JsonResponse
      */
-    public function approvedBlogs()
-    {
-        $approvedPosts = Post::where('status', 'approved')->get();
+  public function approvedBlogs()
+{
+    // Fetch approved posts with their user (author) and like count
+    $approvedPosts = Post::with('user:id,username,first_name,last_name')
+        ->withCount('likes') // ✅ Include like count
+        ->where('status', 'approved')
+        ->get();
 
-        // Normalize tags if they're stored as comma-separated strings
-        $normalizedPosts = $approvedPosts->map(function ($post) {
-            // Convert string tags like "react,laravel" to ['react', 'laravel']
-            if (is_string($post->tags)) {
-                $post->tags = array_map('trim', explode(',', $post->tags));
-            } elseif (!is_array($post->tags)) {
-                // Fallback if tags are null or some other format
-                $post->tags = [];
-            }
+    // Transform each post
+    $normalizedPosts = $approvedPosts->map(function ($post) {
+        // Normalize tags: "react,laravel" => ['react', 'laravel']
+        if (is_string($post->tags)) {
+            $post->tags = array_map('trim', explode(',', $post->tags));
+        } elseif (!is_array($post->tags)) {
+            $post->tags = [];
+        }
 
-            return $post;
-        });
+        // Add full image URL (if image exists)
+        $post->image_url = $post->image ? asset('storage/' . $post->image) : null;
 
-        return response()->json($normalizedPosts);
-    }
+        // Add author ID
+        $post->author_id = $post->user->id ?? null;
+
+        // Add author name (prefer username if available)
+        $post->author = $post->user->username
+            ?? trim($post->user->first_name . ' ' . $post->user->last_name)
+            ?? 'Unknown';
+
+        // Remove the user relation to simplify response
+        unset($post->user);
+
+        return $post;
+    });
+
+    return response()->json($normalizedPosts);
+}
+
 }

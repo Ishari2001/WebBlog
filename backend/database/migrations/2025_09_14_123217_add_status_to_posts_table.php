@@ -8,7 +8,12 @@ return new class extends Migration {
     public function up(): void
     {
         Schema::table('posts', function (Blueprint $table) {
+          
             $table->enum('status', ['pending', 'approved', 'rejected'])->default('pending')->after('tags');
+            $table->unsignedInteger('likes')->default(0)->after('status');
+           
+
+            
         });
     }
 
@@ -16,6 +21,8 @@ return new class extends Migration {
     {
         Schema::table('posts', function (Blueprint $table) {
             $table->dropColumn('status');
+            $table->dropColumn('likes');
+           
         });
     }
 };

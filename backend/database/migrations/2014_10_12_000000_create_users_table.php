@@ -24,6 +24,7 @@ class CreateUsersTable extends Migration
         $table->date('dob');
         $table->enum('gender', ['male', 'female']);
         $table->string('profile_image')->nullable();
+        
 
         $table->rememberToken();
         $table->timestamps();

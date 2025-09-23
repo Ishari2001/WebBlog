@@ -3,36 +3,37 @@
 namespace App\Http\Controllers;
 
 use App\Models\Post;
-use Illuminate\Http\Request;
-use Illuminate\Http\JsonResponse;
 use App\Models\PostUserLike;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Mail;
+use App\Mail\PostApprovedMail;
+use App\Mail\PostRejectedMail; 
 
 class PostController extends Controller
 {
+    public function index()
+    {
+        $posts = Post::with('user')
+            ->withCount('likes')
+            ->get();
 
-  public function index()
-{
-    $posts = Post::with('user')
-        ->withCount('likes')  // <-- adds likes_count to each post
-        ->get();
+        $posts->transform(function ($post) {
+            $post->image_url = $post->image
+                ? asset('storage/' . $post->image)
+                : null;
 
-    $posts->transform(function ($post) {
-        $post->image_url = $post->image 
-            ? asset('storage/' . $post->image)
-            : null;
+            if (is_string($post->tags)) {
+                $post->tags = array_map('trim', explode(',', $post->tags));
+            }
 
-        if (is_string($post->tags)) {
-            $post->tags = array_map('trim', explode(',', $post->tags));
-        }
+            return $post;
+        });
 
-        return $post;
-    });
+        return response()->json($posts);
+    }
 
-    return response()->json($posts);
-}
-
- public function store(Request $request)
+    public function store(Request $request)
     {
         $request->validate([
             'title'   => 'required|string|max:255',
@@ -51,15 +52,14 @@ class PostController extends Controller
             'content' => $request->content,
             'tags'    => $request->tags,
             'image'   => $imagePath,
-            'status'  => 'pending'  // or default
+            'status'  => 'pending',
         ]);
-        // Make sure user is authenticated
+
         $post->user_id = auth()->id();
         $post->save();
 
-        // load user relation
         $post->load('user');
-        $post->image_url = $post->image 
+        $post->image_url = $post->image
             ? asset('storage/' . $post->image)
             : null;
 
@@ -69,99 +69,114 @@ class PostController extends Controller
         ], 201);
     }
 
-public function myPosts(Request $request)
-{
-    $posts = $request->user()->posts()->latest()->get();
+    public function myPosts(Request $request)
+    {
+        $posts = $request->user()->posts()->latest()->get();
 
-    $posts->transform(function ($post) {
-        if ($post->image) {
-            $post->image_url = asset('storage/' . $post->image);
-        } else {
-            $post->image_url = null;
-        }
+        $posts->transform(function ($post) {
+            $post->image_url = $post->image
+                ? asset('storage/' . $post->image)
+                : null;
 
-        // Normalize tags
-        if (is_string($post->tags)) {
-            $post->tags = array_map('trim', explode(',', $post->tags));
-        }
+            if (is_string($post->tags)) {
+                $post->tags = array_map('trim', explode(',', $post->tags));
+            }
 
-        return $post;
-    });
+            return $post;
+        });
 
-    return response()->json($posts);
-}
+        return response()->json($posts);
+    }
 
-     public function updateStatus(Request $request, $id)
+ 
+    public function updateStatus(Request $request, $id)
     {
         $request->validate([
             'status' => 'required|in:pending,approved,rejected',
         ]);
 
-        $post = Post::findOrFail($id);
+        $post = Post::with('user')->findOrFail($id);
+
         $post->status = $request->status;
         $post->save();
 
-        // load user relation so updated post also has author name
-        $post->load('user');
-        $post->image_url = $post->image 
+        $postAuthor = $post->user; 
+        $followers = $postAuthor->followers;
+
+        // ✅ Send email to post author
+        if ($post->user && $post->user->email) {
+            if ($request->status === 'approved') {
+                Mail::to($post->user->email)->send(new PostApprovedMail($post, $post->user));
+
+
+                // ✅ Send email to followers
+                foreach ($followers as $follower) {
+                 if ($follower->email) {
+                   Mail::to($follower->email)->send(new PostApprovedMail($post, $follower));
+                 }
+                }
+
+            }
+
+            if ($request->status === 'rejected') {
+                Mail::to($post->user->email)->send(new PostRejectedMail($post, $post->user));
+            }
+        }
+
+        $post->image_url = $post->image
             ? asset('storage/' . $post->image)
             : null;
 
         return response()->json($post);
     }
 
-public function toggleLike($id)
-{
-    $user = Auth::user();
 
-    if (!$user) {
-        return response()->json(['error' => 'Unauthorized'], 401);
+    public function toggleLike($id)
+    {
+        $user = Auth::user();
+
+        if (!$user) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+
+        $existingLike = PostUserLike::where('user_id', $user->id)
+            ->where('post_id', $id)
+            ->first();
+
+        if ($existingLike) {
+            $existingLike->delete();
+            $likesCount = PostUserLike::where('post_id', $id)->count();
+            return response()->json([
+                'liked' => false,
+                'likes' => $likesCount,
+                'message' => 'Post unliked successfully.'
+            ]);
+        } else {
+            PostUserLike::create([
+                'user_id' => $user->id,
+                'post_id' => $id,
+            ]);
+            $likesCount = PostUserLike::where('post_id', $id)->count();
+            return response()->json([
+                'liked' => true,
+                'likes' => $likesCount,
+                'message' => 'Post liked successfully.'
+            ]);
+        }
     }
 
-    $existingLike = PostUserLike::where('user_id', $user->id)
-        ->where('post_id', $id)
-        ->first();
+    public function likedPosts()
+    {
+        $user = Auth::user();
 
-    if ($existingLike) {
-        // Unlike (remove like)
-        $existingLike->delete();
-        $likesCount = PostUserLike::where('post_id', $id)->count();
+        if (!$user) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+
+        $likedPostIds = PostUserLike::where('user_id', $user->id)->pluck('post_id');
+
         return response()->json([
-            'liked' => false,
-            'likes' => $likesCount,
-            'message' => 'Post unliked successfully.'
-        ]);
-    } else {
-        // Like (add new record)
-        PostUserLike::create([
-            'user_id' => $user->id,
-            'post_id' => $id,
-        ]);
-        $likesCount = PostUserLike::where('post_id', $id)->count();
-        return response()->json([
-            'liked' => true,
-            'likes' => $likesCount,
-            'message' => 'Post liked successfully.'
+            'liked_post_ids' => $likedPostIds
         ]);
     }
-}
-
-public function likedPosts()
-{
-    $user = Auth::user();
-
-    if (!$user) {
-        return response()->json(['error' => 'Unauthorized'], 401);
-    }
-
-    $likedPostIds = PostUserLike::where('user_id', $user->id)->pluck('post_id');
-
-    return response()->json([
-        'liked_post_ids' => $likedPostIds
-    ]);
-}
-
-
-
-
 }
